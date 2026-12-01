@@ -6,7 +6,7 @@ var F = require("your-custom-battleship/hub");
 var logErr = F.logErr, runEvent = F.runEvent;
 var enforceRules = F.enforceRules, shipTick = F.shipTick;
 var flyingMachines = F.flyingMachines, keepBody = F.keepBody, restoreBodies = F.restoreBodies;
-var inheritMachineVelocity = F.inheritMachineVelocity, scanBullets = F.scanBullets;
+var inheritMachineVelocity = F.inheritMachineVelocity, scanBullets = F.scanBullets, scanLasers = F.scanLasers, scanBeams = F.scanBeams, scanHeals = F.scanHeals;
 var processOrders = F.processOrders;
 var adoptPlayerUnit = F.adoptPlayerUnit, checkPossession = F.checkPossession, driveLanded = F.driveLanded;
 var airTick = F.airTick;
@@ -21,6 +21,32 @@ var trackSchematic = F.trackSchematic;
 var saveRegistry = F.saveRegistry;
 var netClientTick = F.netClientTick, netServerTick = F.netServerTick;
 
+function shiftHeld(){
+    return Core.input.keyDown(KeyCode.shiftLeft) || Core.input.keyDown(KeyCode.shiftRight);
+}
+
+// The keys G, Y and R wait while the game's command mode is on. Shift turns that mode on by itself (the game's default
+// key for it), one frame before Y arrives, so Shift+Y and Shift+R would never work. A command mode that this very Shift
+// switched on does not block them, and it is switched off again after the combo so the player is not left in it.
+// S.cmdBase is the state of the command mode while Shift is not held.
+function modKeys(typing){
+    var input = Vars.control.input, shift = shiftHeld(), cmd = input.commandMode;
+    if(!shift) S.cmdBase = cmd;
+    var free = !typing && !cmd;
+    var combo = !typing && cmd && shift && S.cmdBase === false;
+    if(!free && !combo) return false;
+    var used = true;
+    if(free && Core.input.keyTap(KeyCode.g)) toggleBuild();
+    else if(Core.input.keyTap(KeyCode.y)){
+        if(S.buildMode) startLayerDrag();
+        else F.yOutside();
+    }
+    else if(S.buildMode && Core.input.keyTap(KeyCode.r)) rotateFrontKey();
+    else used = false;
+    if(used && combo) input.commandMode = false;
+    return true;
+}
+
 // Per-tick order: input and orders, magnets, flight, collisions, block logic, network, falling debris.
 runEvent(Trigger.update, () => {
     restoreBodies();
@@ -28,15 +54,7 @@ runEvent(Trigger.update, () => {
     if(Vars.net.client()){
         if(!Vars.state.isPaused()){
             var ctyping = Core.scene.hasKeyboard() || Core.scene.hasDialog();
-            var ckeys = !ctyping && !Vars.control.input.commandMode;
-            if(ckeys){
-                if(Core.input.keyTap(KeyCode.g)) toggleBuild();
-                else if(Core.input.keyTap(KeyCode.y)){
-                    if(S.buildMode) startLayerDrag();
-                    else F.yOutside();
-                }
-                else if(S.buildMode && Core.input.keyTap(KeyCode.r)) rotateFrontKey();
-            }
+            var ckeys = modKeys(ctyping);
             updateLayerDrag(!ckeys);
             try{ trackSchematic(); }catch(e){ logErr("trackSchematic", e); }
             try{ adoptPlayerUnit(); }catch(e){ logErr("adoptPlayerUnit", e); }
@@ -52,15 +70,7 @@ runEvent(Trigger.update, () => {
     if(S.netWorld === true) return;
     if(!Vars.headless && !Vars.state.isPaused()){
         var typing = Core.scene.hasKeyboard() || Core.scene.hasDialog();
-        var keysFree = !typing && !Vars.control.input.commandMode;
-        if(keysFree){
-            if(Core.input.keyTap(KeyCode.g)) toggleBuild();
-            else if(Core.input.keyTap(KeyCode.y)){
-                if(S.buildMode) startLayerDrag();
-                else F.yOutside();
-            }
-            else if(S.buildMode && Core.input.keyTap(KeyCode.r)) rotateFrontKey();
-        }
+        var keysFree = modKeys(typing);
         updateLayerDrag(!keysFree);
         try{ trackSchematic(); }catch(e){ logErr("trackSchematic", e); }
     }else if(S.layerDrag != null){
@@ -86,6 +96,9 @@ runEvent(Trigger.update, () => {
         try{ debrisTick(Time.delta); }catch(e){ logErr("debrisTick", e); }
         inheritMachineVelocity();
         scanBullets();
+        try{ scanLasers(); }catch(e){ logErr("scanLasers", e); }
+        try{ scanBeams(Time.delta); }catch(e){ logErr("scanBeams", e); }
+        try{ scanHeals(); }catch(e){ logErr("scanHeals", e); }
     }
     S.padX = 0; S.padY = 0;
     if(!S.buildMode) S.moveMode = false;

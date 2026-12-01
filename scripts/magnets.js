@@ -17,6 +17,7 @@ var ensureBody = F.ensureBody, keepBody = F.keepBody, removeBodyKeepPossession =
 var machineMass = F.machineMass;
 
 var failed = {};
+var BOND_DIRS = [[1, 0], [0, 1], [-1, 0], [0, -1]];
 
 function isSuperMagnet(b){
     return b != null && F.superMagnet != null && b.block === F.superMagnet;
@@ -136,6 +137,68 @@ function cellsOfBlocks(blocks){
     return out;
 }
 
+// Two magnets of one ship that sit front to back: the same direction, side by side along it, and overlapping across it.
+// This is the pair that couple() ties together.
+function touching(p, q){
+    if(blockRot(p) != blockRot(q)) return false;
+    var cp = centerOf(p), cq = centerOf(q);
+    var dx = cq[0] - cp[0], dy = cq[1] - cp[1];
+    var ax = Math.round(Mathf.cosDeg(blockRot(p) * 90)), ay = Math.round(Mathf.sinDeg(blockRot(p) * 90));
+    var along = dx * ax + dy * ay, across = -dx * ay + dy * ax;
+    var rch = (p.block.size + q.block.size) / 2;
+    return Math.abs(Math.abs(along) - rch) < 0.01 && Math.abs(across) < rch - 0.01;
+}
+
+// Landing forgets the bonds, and a landed ship is one piece of ordinary blocks. When it lifts, the parts that touch each
+// other only through such magnet pairs are tied by those pairs again (as if the ships had just joined), so a pair that
+// has no power lets go and the parts separate. The part that holds the hull is group 0. Returns the number of bonds.
+function restoreBonds(m){
+    if(m.mode != "fly" || m.parts == null || m.magnets == null || m.magnets.length < 2) return 0;
+    var mags = m.magnets.filter(b => !b.dead);
+    var pairs = [], skip = {};
+    for(var i = 0; i < mags.length; i++){
+        for(var j = i + 1; j < mags.length; j++){
+            if(!touching(mags[i], mags[j])) continue;
+            pairs.push([mags[i], mags[j]]);
+            skip[mags[i].id + ":" + mags[j].id] = true;
+            skip[mags[j].id + ":" + mags[i].id] = true;
+        }
+    }
+    if(pairs.length == 0) return 0;
+    var owner = {};
+    m.parts.forEach(b => coverTiles(b).forEach(p => { owner[p] = b; }));
+    var comp = {}, count = 0;
+    var order = m.hull != null && !m.hull.dead ? [m.hull].concat(m.parts) : m.parts;
+    order.forEach(b0 => {
+        if(comp[b0.id] !== undefined) return;
+        comp[b0.id] = count;
+        var stack = [b0];
+        while(stack.length > 0){
+            var b = stack.pop();
+            coverTiles(b).forEach(p => {
+                var x = Point2.x(p), y = Point2.y(p);
+                for(var d = 0; d < 4; d++){
+                    var o = owner[Point2.pack(x + BOND_DIRS[d][0], y + BOND_DIRS[d][1])];
+                    if(o == null || o === b || comp[o.id] !== undefined || skip[b.id + ":" + o.id]) continue;
+                    comp[o.id] = count;
+                    stack.push(o);
+                }
+            });
+        }
+        count++;
+    });
+    if(count < 2) return 0;
+    var bonds = [];
+    pairs.forEach(pr => { if(comp[pr[0].id] != comp[pr[1].id]) bonds.push({a: pr[0].id, b: pr[1].id, off: 0}); });
+    if(bonds.length == 0) return 0;
+    m.gid = {};
+    m.parts.forEach(b => { if(comp[b.id] > 0) m.gid[b.id] = comp[b.id]; });
+    m.gnext = count;
+    m.bonds = bonds;
+    S.saveDirty = true;
+    return bonds.length;
+}
+
 // Joins two machines whose magnets meet face to face; the lighter one merges into the heavier.
 function couple(m, o, a, b){
     var wm = machineMass(m), wo = machineMass(o);
@@ -216,13 +279,7 @@ function couple(m, o, a, b){
         if(A.gid[p.id] >= base) return;
         A.magnets.forEach(q => {
             if(!(A.gid[q.id] >= base)) return;
-            if(blockRot(p) != blockRot(q)) return;
-            var cp = centerOf(p), cq = centerOf(q);
-            var dx = cq[0] - cp[0], dy = cq[1] - cp[1];
-            var ax = Math.round(Mathf.cosDeg(blockRot(p) * 90)), ay = Math.round(Mathf.sinDeg(blockRot(p) * 90));
-            var along = dx * ax + dy * ay, across = -dx * ay + dy * ax;
-            var rch = (p.block.size + q.block.size) / 2;
-            if(Math.abs(Math.abs(along) - rch) < 0.01 && Math.abs(across) < rch - 0.01) A.bonds.push({a: p.id, b: q.id, off: 0});
+            if(touching(p, q)) A.bonds.push({a: p.id, b: q.id, off: 0});
         });
     });
     S.saveDirty = true;
@@ -638,6 +695,7 @@ F.magnetPass = magnetPass;
 F.dockPose = dockPose;
 F.magnetCouple = magnetCouple;
 F.couple = couple;
+F.restoreBonds = restoreBonds;
 F.bondStep = bondStep;
 F.splitOff = splitOff;
 F.turnCell = turnCell;

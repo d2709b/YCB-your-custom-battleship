@@ -256,18 +256,57 @@ function belongsEverywhere(it){
     try{ return it.shownPlanets != null && it.shownPlanets.isEmpty(); }catch(e){ return false; }
 }
 
+// Items that blocks are built from. A recipe made of "the first resources of a planet" used to pick fuels and other
+// items that no block needs (a review: lignite of a mod planet is a power resource, so the block could not be built).
+// Only items that appear in the requirements of some block of the game or of a mod count; our own blocks are skipped,
+// because their recipes are what is being made.
+function usesItems(blk, used){
+    if(blk == null) return;
+    for(var d = 0; d < PLANET_RECIPES.length; d++){
+        if(PLANET_RECIPES[d].block() === blk) return;
+    }
+    var rq = null;
+    try{ rq = blk.requirements; }catch(e){ rq = null; }
+    if(rq == null) return;
+    for(var r = 0; r < rq.length; r++){
+        if(rq[r] != null && rq[r].item != null) used[rq[r].item.id] = true;
+    }
+}
+
+function buildItemsOfBlocks(){
+    var used = {};
+    try{
+        var blocks = Vars.content.blocks();
+        for(var b = 0; b < blocks.size; b++) usesItems(blocks.get(b), used);
+    }catch(e){
+        logErr("block requirements", e);
+    }
+    return used;
+}
+
+// Newer versions of the game let a map forbid items for building.
+function hiddenForBuild(it){
+    try{
+        var h = Vars.state.rules.hiddenBuildItems;
+        return h != null && h.contains(it) === true;
+    }catch(e){
+        return false;
+    }
+}
+
 function planetItems(planet){
     var seen = {}, out = [];
+    var used = buildItemsOfBlocks();
     function take(it){
         if(it == null || seen[it.id] === true) return;
-        if(it.buildable === false || !itemOnPlanet(it, planet)) return;
+        if(it.buildable === false || !itemOnPlanet(it, planet) || hiddenForBuild(it)) return;
         seen[it.id] = true;
         out.push(it);
     }
-    var ItemClass = Packages.mindustry.type.Item;
     try{
         var root = planet.techTree;
         if(root != null){
+            var ItemClass = Packages.mindustry.type.Item;
             var queue = [root], head = 0;
             while(head < queue.length && head < PLANET_TREE_LIMIT){
                 var node = queue[head++];
@@ -288,7 +327,8 @@ function planetItems(planet){
             if(belongsEverywhere(all.get(j))) take(all.get(j));
         }
     }
-    return out;
+    var building = out.filter(it => used[it.id] === true);
+    return building.length > 0 ? building : out;
 }
 
 function recipeOf(def, items){

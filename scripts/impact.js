@@ -126,6 +126,7 @@ function blowPart(owner, b, wx, wy){
         logErr("blowPart", e);
     }
     b.dead = true;
+    if(F.forgetDamaged != null) F.forgetDamaged(b);
     try{ withPocket(owner, () => { if(b.tile != null && b.tile.build === b) b.tile.setBlock(Blocks.air); }, true); }catch(e){ logErr("blowPart clear", e); }
     var i = owner.parts.indexOf(b);
     if(i >= 0) owner.parts.splice(i, 1);

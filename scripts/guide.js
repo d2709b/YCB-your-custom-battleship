@@ -105,12 +105,14 @@ function guideIcon(){
     return dr;
 }
 
-function addGuideButton(table){
-    var cell = table.button(guideIcon(), Styles.clearNonei, run(safe("guide button", () => { openGuide(); })));
-    cell.size(48);
+function addGuideButton(table, size, style){
+    size = size || 48;
+    var icon = Math.min(BUTTON_ICON_SIZE, size - 8);
+    var cell = table.button(guideIcon(), style || Styles.clearNonei, run(safe("guide button", () => { openGuide(); })));
+    cell.size(size);
     try{ cell.get().name = BUTTON_NAME; }catch(e){ logErr("guide button name", e); }
-    try{ cell.get().resizeImage(BUTTON_ICON_SIZE); }catch(e){
-        try{ cell.get().getImageCell().size(BUTTON_ICON_SIZE); }catch(e2){  }
+    try{ cell.get().resizeImage(icon); }catch(e){
+        try{ cell.get().getImageCell().size(icon); }catch(e2){  }
     }
     try{ cell.tooltip("@ycb.guide.title"); }catch(e){  }
     return cell;
@@ -150,7 +152,11 @@ function placeFrame(){
     if(win == null) return;
     var v = win.localToStageCoordinates(Tmp.v1.set(0, 0));
     if(!frameSized){ frame.pack(); frameSized = true; }
-    frame.setPosition(v.x - BUTTON_FRAME_GAP, v.y, Align.bottomRight);
+    // keep the frame on the screen: after a turn of the screen the menu can be so wide that its left edge is at the border
+    var fx = v.x - BUTTON_FRAME_GAP - frame.getWidth(), fy = v.y;
+    fx = Math.max(0, Math.min(fx, Core.scene.getWidth() - frame.getWidth()));
+    fy = Math.max(0, Math.min(fy, Core.scene.getHeight() - frame.getHeight()));
+    frame.setPosition(fx, fy);
     frameOk = true;
 }
 
@@ -170,6 +176,9 @@ function buildFrame(){
     Vars.ui.hudGroup.addChild(ticker);
 }
 
-onEvent(ClientLoadEvent, () => { buildFrame(); });
+// A floating frame next to the build menu is for the PC only: on a phone the menu changes its size with the turn of the
+// screen and the frame landed on top of the interface. There the button sits in the button panel (hud.js).
+onEvent(ClientLoadEvent, () => { if(!Vars.mobile) buildFrame(); });
 
 F.openGuide = openGuide;
+F.addGuideButton = addGuideButton;

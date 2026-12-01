@@ -114,6 +114,20 @@ function freePlacePlans(plans){
     return started;
 }
 
+// Dragging with the mouse held draws a whole line of the chosen block (linePlans). When the button is let go the game
+// places the plans that are valid and drops the rest; the plans of terrain blocks that are valid only for the editor
+// (pumps on dry ground, drills away from ore) are placed here. The mod's update runs before the game's input of the same
+// frame, so on the frame of the release the line is still there.
+function lineReleased(){
+    return Core.input.keyRelease(Binding.select) && !Core.input.keyTap(Binding.deselect);
+}
+
+function trackLine(input){
+    var line = input.linePlans;
+    if(line == null || line.size == 0) return;
+    if(F.lineReleased()) freePlacePlans(planList(line));
+}
+
 function trackSchematic(){
     var input = Vars.control.input;
     if(!S.buildMode || Vars.player == null || Vars.player.dead() || input == null){
@@ -122,6 +136,7 @@ function trackSchematic(){
     }
     var plans = input.selectPlans;
     if(!Vars.mobile){
+        trackLine(input);
         if(plans.size > 0 && Core.input.keyTap(Binding.select) && !Core.scene.hasMouse() && !Core.input.keyDown(Binding.breakBlock)){
             freePlacePlans(planList(plans));
         }
@@ -173,3 +188,4 @@ F.isTerrainBlock = isTerrainBlock;
 F.freePlaceOk = freePlaceOk;
 F.placeOrigin = placeOrigin;
 F.trackSchematic = trackSchematic;
+F.lineReleased = lineReleased;

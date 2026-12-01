@@ -210,6 +210,7 @@ function takeOff(m, auto){
     m.cells = {}; m.pending = {};
     refreshOre(m);
     partsChanged(m);
+    try{ F.restoreBonds(m); }catch(e){ F.logErr("restoreBonds", e); }
     F.clearFires(m);
     F.takeOverGroundFires(m, burning);
     setAng(m, m.savedAng || 0);

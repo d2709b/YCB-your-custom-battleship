@@ -104,9 +104,14 @@ function buildPhonePanel(){
         root.left();
         root.table(cons(col => {
             col.left().defaults().left().pad(2);
-            col.button("", Styles.defaultt, safe("button panel", () => { setPanelOpen(!panelOpen); })).update(b => {
-                b.setText(panelOpen ? "<" : ">");
-            }).size(40, 38);
+            col.table(cons(top => {
+                top.left().defaults().left().padRight(4);
+                top.button("", Styles.defaultt, safe("button panel", () => { setPanelOpen(!panelOpen); })).update(b => {
+                    b.setText(panelOpen ? "<" : ">");
+                }).size(40, 38);
+                // the guide button stays in sight when the panel is folded
+                try{ if(F.addGuideButton) F.addGuideButton(top, 38, Styles.defaulti); }catch(e){ logErr("phone guide button", e); }
+            })).left();
             col.row();
             col.table(Styles.black6, cons(c => {
                 c.margin(4);

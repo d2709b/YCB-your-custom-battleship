@@ -24,6 +24,17 @@ function damagePart(m, part, amount){
     }
 }
 
+// The game keeps the damaged blocks of a team in a list for repair units and drops an entry only when the block is
+// healed. A ship block that was destroyed while damaged stayed in it for good, and a Mega flew to the spot for ever.
+function forgetDamaged(b){
+    try{
+        var list = Vars.indexer.getDamaged(b.team);
+        if(list != null) list.remove(b, true);
+    }catch(e){
+        logErr("forget damaged", e);
+    }
+}
+
 function destroyPart(m, b, fx){
     if(b.dead) return;
     var wp = null, bl = null;
@@ -39,6 +50,7 @@ function destroyPart(m, b, fx){
         logErr("destroyPart fx", e);
     }
     b.dead = true;
+    forgetDamaged(b);
     withPocket(m, () => { b.tile.setBlock(Blocks.air); }, true);
     var i = m.parts.indexOf(b);
     if(i >= 0) m.parts.splice(i, 1);
@@ -164,6 +176,175 @@ function scanBullets(){
             try{ bulletFire(type, hx, hy); }catch(e){ logErr("bullet fire", e); }
             damagePart(m, part, dmg);
             if(type.splashDamage > 0 && m.mode == "fly") splashParts(m, hx, hy, type.splashDamageRadius, type.splashDamage * type.buildingDamageMultiplier * unitDamageMul(b.team), part);
+            break;
+        }
+    }));
+}
+
+// Laser bullets and continuous beams hurt the real tiles and units on their line and never the blocks of a flying ship
+// (those are not on the map), so a ship took no damage from them and a plastanium wall on it stopped nothing. Here the
+// line is walked over the blocks of the ship: every block on it is hit once per shot (once per damage interval for a
+// continuous beam) and a block that absorbs lasers ends the beam.
+var LaserBulletClass = Packages.mindustry.entities.bullet.LaserBulletType;
+var ContinuousBulletClass = Packages.mindustry.entities.bullet.ContinuousBulletType;
+var TractorBeamClass = Packages.mindustry.world.blocks.defense.turrets.TractorBeamTurret;
+var LINE_STEP = TS / 2;
+var LINE_LARGE_SIDE = TS;
+var LINE_MARGIN = 16;
+var DEFAULT_DAMAGE_INTERVAL = 5;
+var BEAM_RANGE_MAX = 480;
+var BEAM_PICK_TICKS = 20;
+var lineDone = {};
+var beamPick = {};
+
+function absorbsLasers(part){
+    try{
+        if(typeof part.absorbLasers === "function") return part.absorbLasers() === true;
+    }catch(e){  }
+    return part.block.absorbLasers === true;
+}
+
+// Blocks of the machine along a beam, nearest to the muzzle first; the list ends with the first block that absorbs lasers.
+function lineParts(m, b, length, large, absorb, cap){
+    var out = [], seen = {}, done = false;
+    var rot = b.rotation(), c = Mathf.cosDeg(rot), s = Mathf.sinDeg(rot);
+    var sides = large ? [-LINE_LARGE_SIDE, 0, LINE_LARGE_SIDE] : [0];
+    var steps = Math.ceil(length / LINE_STEP);
+    for(var i = 0; i <= steps && !done; i++){
+        var d = Math.min(length, i * LINE_STEP);
+        for(var k = 0; k < sides.length; k++){
+            var px = b.x + c * d - s * sides[k], py = b.y + s * d + c * sides[k];
+            var p = partAtWorld(m, px, py);
+            if(p == null || p.dead || seen[p.id] === true || p.team.id == b.team.id) continue;
+            seen[p.id] = true;
+            out.push(p);
+            if(absorb && absorbsLasers(p)) done = true;
+            if(cap > 0 && out.length >= cap) done = true;
+        }
+    }
+    return out;
+}
+
+function beamLength(b, full){
+    var f = +b.fdata;
+    return f > 0 && f < full ? f : full;
+}
+
+function hitLine(m, b, length){
+    var type = b.type;
+    var list = lineParts(m, b, length, type.largeHit === true, type.laserAbsorb !== false, type.pierceCap | 0);
+    list.forEach(part => {
+        if(part.dead || m.parts.indexOf(part) < 0 || !part.collide(b)) return;
+        var dmg = b.damage * type.buildingDamageMultiplier * unitDamageMul(b.team);
+        if(!type.pierceArmor) dmg = Damage.applyArmor(dmg, part.block.armor);
+        try{ if(type.hitEffect != null) type.hitEffect.at(part.x, part.y, b.rotation()); }catch(e){  }
+        damagePart(m, part, dmg);
+    });
+}
+
+function scanLasers(){
+    var fl = flyingMachines();
+    if(fl.length == 0){
+        lineDone = {};
+        return;
+    }
+    var now = {};
+    Groups.bullet.each(cons(b => {
+        var type = b.type;
+        var instant = type instanceof LaserBulletClass;
+        if(!instant && !(type instanceof ContinuousBulletClass)) return;
+        now[b.id] = true;
+        var slot = 0;
+        if(instant){
+            if(lineDone[b.id] !== undefined) return;
+        }else{
+            var iv = type.damageInterval > 0 ? type.damageInterval : DEFAULT_DAMAGE_INTERVAL;
+            slot = Math.floor(b.time / iv);
+            if(lineDone[b.id] === slot) return;
+        }
+        lineDone[b.id] = slot;
+        if(!type.collidesAir) return;
+        var full = instant ? type.length : type.currentLength(b);
+        if(!(full > 0)) return;
+        for(var i = 0; i < fl.length; i++){
+            var m = fl[i];
+            if(m.mode != "fly" || m.pocket == null || b.team.id == m.team.id) continue;
+            if(Mathf.dst2(b.x, b.y, m.x, m.y) > (full + m.radius + LINE_MARGIN) * (full + m.radius + LINE_MARGIN)) continue;
+            try{ hitLine(m, b, beamLength(b, full)); }catch(e){ logErr("laser hit", e); }
+        }
+    }));
+    for(var id in lineDone){
+        if(now[id] !== true) delete lineDone[id];
+    }
+}
+
+// A Parallax (tractor beam) aimed at the centre unit of a ship hurts the block of the ship nearest to it, as the beam of
+// a Parallax hurts a unit. It does not pull the ship.
+function scanBeams(delta){
+    var fl = flyingMachines();
+    if(fl.length == 0){
+        beamPick = {};
+        return;
+    }
+    var live = {};
+    fl.forEach(m => {
+        if(m.mode != "fly" || m.pocket == null || m.body == null || !m.body.isValid() || m.parts.length == 0) return;
+        Vars.indexer.allBuildings(m.x, m.y, m.radius + BEAM_RANGE_MAX, cons(tb => {
+            if(!(tb.block instanceof TractorBeamClass) || tb.team.id == m.team.id) return;
+            if(tb.target == null || tb.target != m.body || tb.any !== true) return;
+            var dmg = tb.block.damage * tb.efficiency * delta;
+            if(!(dmg > 0)) return;
+            live[tb.id] = true;
+            var pick = beamPick[tb.id];
+            if(pick === undefined || pick.part.dead || m.parts.indexOf(pick.part) < 0 || --pick.left <= 0){
+                var best = null, bestD = 1e18;
+                m.parts.forEach(p => {
+                    if(p.dead) return;
+                    var w = toWorld(m, p.tile.drawx(), p.tile.drawy());
+                    var dd = Mathf.dst2(w[0], w[1], tb.x, tb.y);
+                    if(dd < bestD){ bestD = dd; best = p; }
+                });
+                if(best == null) return;
+                pick = {part: best, left: BEAM_PICK_TICKS};
+                beamPick[tb.id] = pick;
+            }
+            damagePart(m, pick.part, Damage.applyArmor(dmg, pick.part.block.armor));
+        }));
+    });
+    for(var id in beamPick){
+        if(live[id] !== true) delete beamPick[id];
+    }
+}
+
+// Healing bullets of the ship's own team (Mega, Poly, Nova family) fly over blocks that are not on the map, so a repair
+// unit hovered beside a damaged ship and mended nothing. Like the game does for blocks on the ground, such a bullet
+// heals the damaged block it reaches and is used up.
+function scanHeals(){
+    var fl = flyingMachines();
+    if(fl.length == 0) return;
+    Groups.bullet.each(cons(b => {
+        var type = b.type;
+        if(type.collidesTeam !== true || !(type.healPercent > 0 || type.healAmount > 0)) return;
+        if(!type.collidesGround || !type.collidesTiles) return;
+        for(var i = 0; i < fl.length; i++){
+            var m = fl[i];
+            if(m.mode != "fly" || m.pocket == null || b.team.id != m.team.id) continue;
+            var reach = m.radius + 16;
+            if(Mathf.dst2(b.x, b.y, m.x, m.y) > reach * reach) continue;
+            var part = partAtWorld(m, b.x, b.y);
+            if(part == null) part = partAtWorld(m, (b.x + b.lastX) / 2, (b.y + b.lastY) / 2);
+            if(part == null || part.dead || part.team.id != b.team.id || !part.damaged() || !part.collide(b)) continue;
+            if(type.pierceBuilding && b.collided.contains(part.id)) continue;
+            var hx = b.x, hy = b.y;
+            part.heal(type.healPercent / 100 * part.maxHealth + type.healAmount);
+            try{ if(type.healEffect != null) type.healEffect.at(part.x, part.y, part.block.size, type.healColor); }catch(e){  }
+            if(type.pierceBuilding){
+                b.collided.add(part.id);
+            }else{
+                b.hit = true;
+                b.remove();
+            }
+            try{ type.hit(b, hx, hy); }catch(e){ logErr("heal bullet hit", e); }
             break;
         }
     }));
@@ -537,6 +718,7 @@ function reapDead(m){
             queueBlast(w[0], w[1], blastOf(p));
         }catch(e){ logErr("reapDead blast", e); }
         p.dead = true;
+        forgetDamaged(p);
         try{ withPocket(m, () => { if(p.tile != null && p.tile.build === p) p.tile.setBlock(Blocks.air); }, true); }catch(e){ logErr("reapDead clear", e); }
         var k = m.parts.indexOf(p);
         if(k >= 0) m.parts.splice(k, 1);
@@ -691,10 +873,40 @@ function inheritMachineVelocity(){
     S.inheritedBullets = done;
 }
 
+// A block of a ship that the game itself kills while the ship flies or its pieces fall is not on the map. The game then
+// queues a rebuild plan at the pocket coordinates of the block, and builder units (Poly, Mega) fly to the map tile with
+// those coordinates to rebuild a block that never stood on the ground. The plan is taken out again (also one frame later,
+// in case the game's own handler of the event runs after this one).
+F.onEvent(BlockDestroyEvent, e => {
+    var t = e.tile;
+    if(t == null || t.build == null || Vars.world.tile(t.x, t.y) === t) return;
+    var blk = t.build.block, data = t.build.team.data(), x = t.x, y = t.y;
+    var drop = () => {
+        try{
+            var q = data.plans;
+            for(var i = q.size - 1; i >= 0; i--){
+                var p = q.get(i);
+                if(p.x == x && p.y == y && p.block == blk){
+                    q.removeIndex(i);
+                    break;
+                }
+            }
+        }catch(err){
+            logErr("ghost plan", err);
+        }
+    };
+    drop();
+    Core.app.post(run(drop));
+});
+
 F.damagePart = damagePart;
+F.forgetDamaged = forgetDamaged;
 F.flyReconcile = flyReconcile;
 F.destroyMachine = destroyMachine;
 F.scanBullets = scanBullets;
+F.scanLasers = scanLasers;
+F.scanBeams = scanBeams;
+F.scanHeals = scanHeals;
 F.pocketCell = pocketCell;
 F.clearFires = clearFires;
 F.igniteCell = igniteCell;
