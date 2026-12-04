@@ -83,7 +83,7 @@ function addTouchPad(t){
 }
 
 function moveActive(){
-    return isPhone() && S.moveMode && S.buildMode && Vars.state.isGame() && !Vars.state.isPaused();
+    return isPhone() && S.moveMode && S.buildMode && Vars.state.isGame();
 }
 
 var overlay = null;

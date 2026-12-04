@@ -520,19 +520,33 @@ function centerBlockAt(blds, c, mod){
     return null;
 }
 
+// The middle of all cells of the blocks (null: no live block).
+function cellsMean(blds){
+    var sx = 0, sy = 0, n = 0;
+    blds.forEach(b => {
+        if(b.dead) return;
+        coverTiles(b).forEach(p => { sx += Point2.x(p); sy += Point2.y(p); n++; });
+    });
+    return n == 0 ? null : [sx / n, sy / n];
+}
+
+// The pivot of a ship that flies: the point the Center module asks for, and without one (or when it cannot work) the middle
+// of all cells. It is recomputed whenever a block is lost, so the centre unit never stays over a place that is gone.
+function pivotInfo(blds){
+    var cp = centerPoint(blds);
+    if(cp != null) return {point: cp, custom: true};
+    return {point: cellsMean(blds), custom: false};
+}
+
 // The pivot in the tile coordinates of blds (null: no Center module, or it cannot work) and the state to show.
 function centerInfo(blds){
     var pick = centerPick(blds);
     if(pick == null) return {pick: null, point: null, state: "centeroff"};
     var mod = pick.mod;
     if(mod.mode == "mean"){
-        var sx = 0, sy = 0, n = 0;
-        blds.forEach(b => {
-            if(b.dead) return;
-            coverTiles(b).forEach(p => { sx += Point2.x(p); sy += Point2.y(p); n++; });
-        });
-        if(n == 0) return {pick: pick, point: null, state: "centernoblock"};
-        return {pick: pick, point: [sx / n, sy / n], state: "centeron"};
+        var mp = cellsMean(blds);
+        if(mp == null) return {pick: pick, point: null, state: "centernoblock"};
+        return {pick: pick, point: mp, state: "centeron"};
     }
     if(mod.mode == "hull" && hullsOf(blds).length < 2) return {pick: pick, point: null, state: "centerhulls"};
     var x = centerBlockAt(blds, pick.b, mod);
@@ -1393,6 +1407,8 @@ F.modRule = modRule;
 F.modCenter = modCenter;
 F.CENTER_MODES = CENTER_MODES;
 F.centerPoint = centerPoint;
+F.cellsMean = cellsMean;
+F.pivotInfo = pivotInfo;
 F.centerState = centerState;
 F.centerBlockAt = centerBlockAt;
 F.hullsOf = hullsOf;

@@ -99,8 +99,54 @@ function shipPadCheck(m){
     tryPadLanding(m, g);
 }
 
+// A processor keeps its links as absolute tile positions, and its @thisx / @thisy are numbers fixed when the program was
+// built. Both have to follow the block when it moves between the map and a pocket, and while a ship flies.
+function procLinks(b){
+    var abs = [];
+    for(var i = 0; i < b.links.size; i++){
+        var l = b.links.get(i);
+        abs.push(Point2.pack(l.x, l.y));
+    }
+    return abs;
+}
+
+// The two numbers are constants of the program: the assembler leaves them out of executor.vars, and only the instructions
+// that read them hold them. They are found once per compiled program and written again every tick of the flight.
+var procThis = {};
+
+function thisVarsOf(b){
+    var ex = b.executor, ins = ex == null ? null : ex.instructions;
+    if(ins == null) return null;
+    var hash = java.lang.System.identityHashCode(ins);
+    var c = procThis[b.id];
+    if(c !== undefined && c.hash === hash) return c;
+    c = {hash: hash, vx: null, vy: null};
+    for(var i = 0; i < ins.length && (c.vx == null || c.vy == null); i++){
+        var op = ins[i];
+        if(op == null) continue;
+        var fs = op.getClass().getFields();
+        for(var k = 0; k < fs.length; k++){
+            if(fs[k].getType().getName() != "mindustry.logic.LVar") continue;
+            var v = fs[k].get(op);
+            if(v == null || !v.constant) continue;
+            if(v.name == "@thisx") c.vx = v;
+            else if(v.name == "@thisy") c.vy = v;
+        }
+    }
+    procThis[b.id] = c;
+    return c;
+}
+
+function refreshProcCoords(b){
+    var c = thisVarsOf(b);
+    if(c == null) return;
+    if(c.vx != null) c.vx.numval = b.x / Vars.tilesize;
+    if(c.vy != null) c.vy.numval = b.y / Vars.tilesize;
+}
+
 function configToAbs(b){
     if(isShipControl(b)) return S.shipMods[b.id] == null || S.shipMods[b.id].length == 0 ? null : {kind: 3, val: modsToData(S.shipMods[b.id])};
+    if(F.isProcessor(b)) return {kind: 4, abs: procLinks(b)};
     var cfg = null;
     try{ cfg = b.config(); }catch(e){ return null; }
     if(cfg == null) return null;
@@ -117,6 +163,23 @@ function configToAbs(b){
 
 function applyConfigAbs(b, c, mapFn){
     if(c == null) return;
+    if(c.kind == 4){
+        try{
+            if(b.links.size == c.abs.length){
+                for(var i = 0; i < c.abs.length; i++){
+                    var q = mapFn(c.abs[i]);
+                    if(q == null) continue;
+                    var l = b.links.get(i);
+                    l.x = Point2.x(q);
+                    l.y = Point2.y(q);
+                }
+            }
+            refreshProcCoords(b);
+        }catch(e){
+            F.logErr("processor links", e);
+        }
+        return;
+    }
     if(c.kind == 3){
         var have = S.shipMods[b.id];
         if(have == null || have.length == 0) shipSetMods(b, modsFromData(c.val));
@@ -170,12 +233,13 @@ function takeOff(m, auto){
     if(maxX - minX + 1 > MAX_EXTENT || maxY - minY + 1 > MAX_EXTENT){ say("mb.msg.toolarge2", MAX_EXTENT); return false; }
 
     m.off = [minX - POCKET_MARGIN, minY - POCKET_MARGIN];
-    var cp = F.centerPoint(parts);
+    var pv = F.pivotInfo(parts);
+    var cp = pv.point;
     var hc = cp != null ? cp : centerOf(hull);
     m.ref = [hc[0] - m.off[0], hc[1] - m.off[1]];
-    m.x = cp != null ? cp[0] * TS : hull.x; m.y = cp != null ? cp[1] * TS : hull.y;
+    m.x = hc[0] * TS; m.y = hc[1] * TS;
     m.ang = 0; m.vx = 0; m.vy = 0;
-    m.pivotCustom = cp != null;
+    m.pivotCustom = cp != null && pv.custom === true;
     m.mode = "fly";
     m.parked = false;
     F.clearEditing(m);
@@ -457,6 +521,7 @@ F.padAlive = padAlive;
 F.liftPad = liftPad;
 F.shipPadCheck = shipPadCheck;
 F.configToAbs = configToAbs;
+F.refreshProcCoords = refreshProcCoords;
 F.applyConfigAbs = applyConfigAbs;
 F.placeReal = placeReal;
 F.placeInPocket = placeInPocket;

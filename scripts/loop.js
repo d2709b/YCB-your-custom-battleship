@@ -51,6 +51,11 @@ function modKeys(typing){
 runEvent(Trigger.update, () => {
     restoreBodies();
     if(!Vars.state.isGame()) return;
+    S.sweepTimer = (S.sweepTimer === undefined ? 0 : S.sweepTimer) + Time.delta;
+    if(S.sweepTimer >= 30){
+        S.sweepTimer = 0;
+        F.sweepCores();
+    }
     if(Vars.net.client()){
         if(!Vars.state.isPaused()){
             var ctyping = Core.scene.hasKeyboard() || Core.scene.hasDialog();
@@ -68,7 +73,8 @@ runEvent(Trigger.update, () => {
         return;
     }
     if(S.netWorld === true) return;
-    if(!Vars.headless && !Vars.state.isPaused()){
+    // Editing keys and the layer drag work on pause as well: the build mode is a place to plan in. Only the simulation stops.
+    if(!Vars.headless){
         var typing = Core.scene.hasKeyboard() || Core.scene.hasDialog();
         var keysFree = modKeys(typing);
         updateLayerDrag(!keysFree);

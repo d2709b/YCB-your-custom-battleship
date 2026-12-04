@@ -205,6 +205,7 @@ function gameClassOf(get){
 var ThermalType = gameClassOf(() => Packages.mindustry.world.blocks.power.ThermalGenerator);
 var AttrCrafterType = gameClassOf(() => Packages.mindustry.world.blocks.production.AttributeCrafter);
 var SolidPumpType = gameClassOf(() => Packages.mindustry.world.blocks.production.SolidPump);
+var MassDriverType = gameClassOf(() => Packages.mindustry.world.blocks.distribution.MassDriver);
 
 function isInstOf(obj, type){
     if(type == null) return false;
@@ -257,6 +258,17 @@ var D4X = [1, 0, -1, 0], D4Y = [0, 1, 0, -1];
 
 // A build tower rebuilds blocks of the real map, so it has to update outside the pocket.
 function updatesInWorld(b){ return BuildTurretType != null && isInstOf(b.block, BuildTurretType); }
+
+// A mass driver finds its target through world.build(link). While the target is another driver of the ship that is a pocket
+// position; while it is a driver on the ground it is a position of the real map, which the pocket does not have. Such a
+// driver is updated outside the pocket (called from inside it, to look the link up there).
+function isDriverBlock(b){ return MassDriverType != null && isInstOf(b.block, MassDriverType); }
+
+function driverOuter(b){
+    if(b.link === undefined || b.link < 0) return false;
+    var o = Vars.world.build(b.link);
+    return !(o != null && o !== b && o.team === b.team && isInstOf(o.block, MassDriverType));
+}
 
 function isLeakConduit(b){
     return b.block.size == 1 && isInstOf(b.block, ConduitType);
@@ -325,6 +337,8 @@ function partsChanged(m){
     m.updProj = m.updList.map(b => F.isProjector(b));
     m.updPay = m.updList.map(b => F.isPayloadBlock(b));
     m.updReal = m.updList.map(updatesInWorld);
+    m.updDrv = m.updList.map(isDriverBlock);
+    m.procs = F.isProcessor == null ? [] : m.parts.filter(F.isProcessor);
     partsOffsets(m);
     m.realKey = null;
     m.stats = machineStats(m);
@@ -347,18 +361,14 @@ function partsChanged(m){
     reindexAll();
 }
 
-// Moves the pivot (m.ref) to the point the Center module asks for; no block moves, the machine position follows the pivot.
+// Moves the pivot (m.ref) to the point the Center module asks for, and without a Center module to the middle of all cells of
+// the ship (so it follows the blocks that are left); no block moves, the machine position follows the pivot.
 function applyPivot(m){
     if(m.mode != "fly" || m.pocket == null || m.air != null || Vars.net.client()) return;
-    var cp = F.centerPoint(m.parts);
-    if(cp != null){
-        m.pivotCustom = true;
-    }else if(m.pivotCustom === true && m.hull != null && !m.hull.dead){
-        cp = centerOf(m.hull);
-        m.pivotCustom = false;
-    }else{
-        return;
-    }
+    var info = F.pivotInfo(m.parts);
+    var cp = info.point;
+    if(cp == null) return;
+    m.pivotCustom = info.custom === true;
     if(Math.abs(cp[0] - m.ref[0]) < 1e-6 && Math.abs(cp[1] - m.ref[1]) < 1e-6) return;
     var w = toWorld(m, cp[0] * TS, cp[1] * TS);
     m.x = w[0];
@@ -406,6 +416,7 @@ F.makePocket = makePocket;
 F.isShieldPart = isShieldPart;
 F.drawFlagOf = drawFlagOf;
 F.withPocket = withPocket;
+F.driverOuter = driverOuter;
 F.toWorld = toWorld;
 F.toLocal = toLocal;
 F.setAng = setAng;

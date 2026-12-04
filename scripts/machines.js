@@ -206,6 +206,11 @@ function keepBody(m){
     d.set(pos[0], pos[1]);
     d.vel.setZero();
     d.health = d.maxHealth;
+    // The zone enemies aim at follows the blocks that are left: it is the radius of the ship, kept up to date every tick.
+    if(m.mode == "fly"){
+        var hs = Math.max(8, m.radius * 2);
+        if(d.hitSize != hs && shrunkBodies.length == 0) d.hitSize = hs;
+    }
 }
 
 F.reindexAll = reindexAll;

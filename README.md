@@ -29,7 +29,7 @@ On a phone the ship follows the centre of the screen, and the button panel on th
 ## Blocks
 
 - Rocket, energy (2x2) and fuel (3x3) boosters give thrust. Ship speed is the total thrust times the thrust of one rocket booster, divided by the number of cells.
-- Ship Control (2x2, Logic category) runs modules: mine an ore or liquid, rest at a point or on a landing spot, land to refuel, drill and pump rules, join other ships with magnets, preload items, processor actions, and the center the ship turns around. Modules run one after another in a loop.
+- Ship Control (2x2, Logic category) runs modules: mine an ore or liquid, rest at a point or on a landing spot, land to refuel, drill and pump rules, join other ships with magnets, preload items, processor actions, and the center the ship turns around (the mean point of all cells by default). Modules run one after another in a loop.
 - Landing Spot (1x1) is a place where ships land.
 - Magnet (1x1) and Super Magnet (2x2) pull or push ships and join them face to face. Magnets on the ground can draw a hovering ship in and land it.
 - Schematic Builder (16x16) prints a ship from a schematic.
@@ -61,7 +61,7 @@ How vanilla mechanics behave on a flying ship. Checked in a real headless server
 - Repair units (Mega and so on) no longer chase destroyed ship blocks (8.4.3).
 - Terrain blocks (pumps, drills, thermal generators) placed by dragging a line with the mouse in build mode (8.4.3).
 - Floor efficiency: buildings that depend on the floor (thermal generator, and so on) read the real floor under the ship.
-- Logic blocks: processors run and sense real world coordinates.
+- Logic blocks: processors run and sense real world coordinates; their @thisx and @thisy and their links to cells, displays and switches follow the ship (8.4.7).
 - Enemy targeting: enemies aim at the body unit in the centre of the ship, not at single blocks (limit).
 
 ## Unique block checklist (v8.3)
@@ -73,7 +73,7 @@ Blocks that behave differently from ordinary ones, checked on the ground and on 
 | Overdrive dome | works |
 | Bridge conveyor, phase conveyor | work (7 tiles for the phase one) |
 | Power node, surge tower, beam node | work, links survive takeoff |
-| Mass driver | works. Fixed in 8.3: it used to aim with pocket coordinates and shoot into the sky |
+| Mass driver | works. Fixed in 8.3: it used to aim with pocket coordinates and shoot into the sky. Since 8.4.7 a driver of a flying ship also shoots to a driver on the ground within its range, and keeps the link through take-off, landing and the build mode |
 | Regeneration projector | works. Fixed in 8.3: it found no blocks to heal |
 | Heat source, heat router | work, also through routers |
 | Segment (point defense) | shoots down enemy bullets |
@@ -89,6 +89,22 @@ Blocks that behave differently from ordinary ones, checked on the ground and on 
 | Plasma bore, cliff crusher | work on the ground; in flight they do not mine (limit) |
 
 ## Changelog
+
+8.4.8
+- Centre of the ship: without a Center module a flying ship now turns around the mean point of all its cells (before, around its core or storage). The point is found at take-off and moved again each time a block is lost or added; the blocks stay where they are in the world and only the point moves, so the ship does not jump. The Center module still picks another point (core or storage, a chosen block, the mean of cells), and saved ships get the new centre when they are loaded.
+- Enemy aim: enemies aim at the centre unit of a ship, and it stayed over the old place and kept its old size when blocks around it were gone, so turrets fired at a zone with nothing in it. Now the centre unit sits in the middle of the blocks that are left and its size is taken from them after every lost block (the same tick).
+- Dead blocks as targets: when a block of a ship is destroyed, torn off or lands as debris, every unit that still aimed at it (and every machine that kept it as a target) drops that aim at once.
+
+8.4.7
+- Core zone: a core of a ship that was killed (by fire, an explosion or any hit that did not go through the ship's own damage) stayed in the list of the cores of its team, so the build-protection zone of the dead core stayed on the map where the ship had been hit. Such a core is now dropped from the list when its block is lost, and a safety check drops every registered core that is not valid, twice a second. A living core still takes its zone along with a flying ship.
+- Processors: @thisx and @thisy kept the numbers of the place where the program was built, so a ship that had moved gave the wrong own coordinates. They now follow the processor every tick of the flight. The links of a processor to its cells, displays and switches were also left at the old map positions: in flight they became invalid, and after landing in another place they stayed broken, so the processor did nothing with them. The links are now moved with the blocks at take-off, landing, the build mode and the joining of ships.
+- Mass driver: a driver of a flying ship could not see a driver on the ground (it looked the link up in the pocket of the ship), so it stood idle in flight. It now shoots to the linked driver on the ground while it is in range. The link itself was kept all along (take-off, landing, the build mode); two drivers of the same ship also worked and still do.
+- Guide button on a phone: a phone draws the sprites of a mod without smoothing, and the 64-pixel icon came out with strokes of uneven width that changed with the screen density and after a turn of the phone. The icon now has its own smooth texture.
+
+8.4.6
+- Pause: the keys G (build mode), Y (move a block between layers, hold and drag a square), R and Shift+R (turn the front arrow), Shift+Y and the layer drag did nothing while the game was paused, so a ship could not be planned on pause. Now the editing works on pause on a PC and on a phone (the move mode too); only the simulation stays stopped. In multiplayer the pause belongs to the server, and the keys of a client still wait for it.
+- Schematic Builder: it took any schematic from the library, including one saved in the sandbox with blocks that are not researched in the campaign (or banned by the rules, or from another planet), so the builder printed blocks the player did not have. Now such a schematic is not a ship: the list shows it at the bottom with the names of the blocks, and a schematic sent straight to the server is refused with a message. The check runs again when the printing ends, because the rules can change meanwhile: the builder then clears the schematic and prints nothing. In the sandbox every block stays available.
+- The guide (Schematic Builder) describes it in all six languages.
 
 8.4.5
 - Magnets: two ships joined by magnets stayed joined after the build mode (G) even when the magnets had no power. Landing forgets the bonds, and the landed ship is one piece of ordinary blocks, so after the next take-off nothing held or released the parts. Now, when a ship takes off, the parts that touch each other only through pairs of magnets that sit front to back (the pairs that join ships in flight) are tied by those magnets again. Charged magnets hold them; magnets without power let go after 1/3 of a second and the parts separate into ships of their own, even if the ship was built as one piece. A pair that has other contact between the parts is not affected, and neither are magnets that face each other (they only push). Checked on a server: charged magnets keep one ship, uncharged ones give two ships, like poles stay one ship, and joining in flight works as before.

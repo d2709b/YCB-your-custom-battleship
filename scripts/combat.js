@@ -33,6 +33,77 @@ function forgetDamaged(b){
     }catch(e){
         logErr("forget damaged", e);
     }
+    forgetCore(b);
+    forgetTargets(b);
+}
+
+var AIControllerClass = Packages.mindustry.entities.units.AIController;
+var CommandAIClass = Packages.mindustry.ai.types.CommandAI;
+// The target of an AI is a protected field, so it is read and cleared through reflection. The field is looked up on the
+// class of the first AI that is met (the class object of a Java class is not reachable by name from a script).
+var aiTargetField = null, aiFieldTried = false;
+function aiTargetOf(c){
+    if(aiTargetField != null || aiFieldTried) return aiTargetField;
+    aiFieldTried = true;
+    try{
+        var k = c.getClass();
+        while(k != null && String(k.getName()) != "mindustry.entities.units.AIController") k = k.getSuperclass();
+        if(k != null){
+            var f = k.getDeclaredField("target");
+            f.setAccessible(true);
+            aiTargetField = f;
+        }
+    }catch(e){
+        logErr("ai target field", e);
+    }
+    return aiTargetField;
+}
+
+// Every unit remembers the thing it aims at. A block that is lost with a ship (shot down, torn off, fallen) must not stay as
+// the target of any of them: the unit would keep turning to a place where the block is not any more until its next search.
+function forgetTargets(b){
+    try{
+        Groups.unit.each(cons(u => {
+            try{
+                var c = u.controller();
+                if(!(c instanceof AIControllerClass)) return;
+                var f = aiTargetOf(c);
+                if(f != null && f.get(c) === b) f.set(c, null);
+                if(c instanceof CommandAIClass && c.attackTarget === b) c.attackTarget = null;
+            }catch(e){  }
+        }));
+        for(var i = 0; i < S.machines.length; i++){
+            if(S.machines[i].target === b) S.machines[i].target = null;
+        }
+    }catch(e){
+        logErr("forget targets", e);
+    }
+}
+
+// A core that is lost with a ship has to leave the list of the cores of its team. The game keeps the build-protection zone
+// around every core of that list, and the one of a dead core stayed where the ship had been hit.
+function forgetCore(b){
+    try{
+        if(b.block instanceof CoreBlock) Vars.state.teams.unregisterCore(b);
+    }catch(e){
+        logErr("forget core", e);
+    }
+}
+
+// Safety net for every other way a block can die: a registered core that is not valid any more is dropped.
+function sweepCores(){
+    try{
+        var act = Vars.state.teams.active;
+        for(var i = 0; i < act.size; i++){
+            var cores = act.get(i).cores;
+            for(var k = cores.size - 1; k >= 0; k--){
+                var c = cores.get(k);
+                if(!c.isValid()) Vars.state.teams.unregisterCore(c);
+            }
+        }
+    }catch(e){
+        logErr("sweep cores", e);
+    }
 }
 
 function destroyPart(m, b, fx){
@@ -79,6 +150,8 @@ function flyReconcile(m){
         m.hull = good.filter(isHull)[0];
     }
     partsChanged(m);
+    // The centre unit is moved to the middle of what is left and its size follows the blocks that remain.
+    try{ F.applyPivot(m); }catch(e){ logErr("applyPivot", e); }
     S.saveDirty = true;
 }
 
@@ -903,6 +976,8 @@ F.damagePart = damagePart;
 F.forgetDamaged = forgetDamaged;
 F.flyReconcile = flyReconcile;
 F.destroyMachine = destroyMachine;
+F.sweepCores = sweepCores;
+F.forgetCore = forgetCore;
 F.scanBullets = scanBullets;
 F.scanLasers = scanLasers;
 F.scanBeams = scanBeams;

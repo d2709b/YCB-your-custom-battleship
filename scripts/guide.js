@@ -94,8 +94,33 @@ function openGuide(){
     }
 }
 
+// A phone draws the sprites of a mod with the nearest-pixel filter (its linear filtering setting is off there by default),
+// and the 64-pixel icon, shown at about 30 units, comes out with strokes of uneven width that change with the screen density
+// and with the half pixels of the layout after a turn. So the icon lives in a texture of its own with a smooth filter.
+var smoothRegion = null;
+
+function smoothIcon(){
+    if(smoothRegion !== null) return smoothRegion === false ? null : smoothRegion;
+    smoothRegion = false;
+    try{
+        var mod = Vars.mods.locateMod(MOD);
+        var fi = mod == null ? null : mod.root.child("sprites").child("guide-button.png");
+        if(fi != null && fi.exists()){
+            var TF = Packages.arc.graphics.Texture.TextureFilter;
+            var tex = new Packages.arc.graphics.Texture(fi, true);
+            tex.setFilter(TF.mipMapLinearLinear, TF.linear);
+            smoothRegion = new Packages.arc.graphics.g2d.TextureRegion(tex);
+        }
+    }catch(e){
+        logErr("guide icon texture", e);
+        smoothRegion = false;
+    }
+    return smoothRegion === false ? null : smoothRegion;
+}
+
 function guideIcon(){
-    var region = Core.atlas.find(BUTTON_SPRITE);
+    var region = smoothIcon();
+    if(region == null) region = Core.atlas.find(BUTTON_SPRITE);
     if(region == null || !region.found()) return Icon.book;
     var dr = new Packages.arc.scene.style.TextureRegionDrawable(region);
     try{

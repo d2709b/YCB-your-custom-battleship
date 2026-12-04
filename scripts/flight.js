@@ -273,8 +273,13 @@ function flyLogic(m, delta){
         else F.refreshAttributes(m);
     }
     setPartsReal(m);
-    var list = m.updList, isProj = m.updProj, isPay = m.updPay, isReal = m.updReal || [];
-    var released = [];
+    if(m.procs != null){
+        for(var pi = 0; pi < m.procs.length; pi++){
+            if(!m.procs[pi].dead) try{ F.refreshProcCoords(m.procs[pi]); }catch(e){ logErr("processor coordinates", e); }
+        }
+    }
+    var list = m.updList, isProj = m.updProj, isPay = m.updPay, isReal = m.updReal || [], isDrv = m.updDrv || [];
+    var released = [], outer = [];
     var level = F.engineLevel(m);
     for(var bi = 0; bi < m.boosters.length; bi++){
         if(m.boosters[bi].dead) continue;
@@ -287,6 +292,7 @@ function flyLogic(m, delta){
         for(var j = 0; j < list.length; j++){
             var p = list[j];
             if(p.dead || isReal[j]) continue;
+            if(isDrv[j] && F.driverOuter(p)){ outer.push(p); continue; }
             var proj = isProj[j] ? F.projBefore(m, p) : null;
             if(isPay[j]){
                 try{
@@ -303,6 +309,10 @@ function flyLogic(m, delta){
     for(var wi = 0; wi < list.length; wi++){
         if(!isReal[wi] || list[wi].dead) continue;
         try{ list[wi].update(); }catch(e){ logErr("update " + list[wi].block.name, e); }
+    }
+    for(var oi = 0; oi < outer.length; oi++){
+        if(outer[oi].dead) continue;
+        try{ outer[oi].update(); }catch(e){ logErr("update driver " + outer[oi].block.name, e); }
     }
     try{ F.relocatePuddles(m); }catch(e){ logErr("puddles", e); }
     for(var ri = 0; ri < released.length; ri++){

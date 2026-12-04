@@ -89,9 +89,29 @@ function speedItem(planet){
     return speedCache[key];
 }
 
+// A block may be printed only where a player could place it by hand: researched in the campaign, not banned, fitting this
+// planet. Otherwise a schematic saved in the sandbox would hand out blocks that are not unlocked yet.
+function blockUsable(blk){
+    return blk.unlockedNowHost() && blk.isPlaceable() && blk.placeablePlayer && blk.environmentBuildable();
+}
+
+function unusableOf(tiles){
+    var out = [];
+    tiles.forEach(t => {
+        var n = "" + t.block.localizedName;
+        if(!blockUsable(t.block) && out.indexOf(n) < 0) out.push(n);
+    });
+    return out;
+}
+
+function badNames(info){
+    var n = info.bad == null ? [] : info.bad;
+    return n.slice(0, 3).join(", ") + (n.length > 3 ? ", ..." : "");
+}
+
 function analyze(schem){
     var info = {ok: false, why: "empty", name: "" + schem.name(), w: schem.width, h: schem.height, tiles: [], counts: [],
-        minX: 0, minY: 0, maxX: 0, maxY: 0, blocks: 0};
+        minX: 0, minY: 0, maxX: 0, maxY: 0, blocks: 0, bad: []};
     var tl = schem.tiles;
     if(tl == null || tl.size == 0) return info;
     var cover = {}, list = [], hasHull = false;
@@ -99,6 +119,10 @@ function analyze(schem){
     for(var i = 0; i < tl.size; i++){
         var st = tl.get(i), blk = st.block;
         if(blk === shipBuilder){ info.why = "builder"; return info; }
+        if(!blockUsable(blk)){
+            var bn = "" + blk.localizedName;
+            if(info.bad.indexOf(bn) < 0) info.bad.push(bn);
+        }
         if(blk instanceof StorageBlock) hasHull = true;
         var size = blk.size, off = originShift(size);
         list.push({block: blk, x: st.x, y: st.y, rot: st.rotation, config: st.config});
@@ -116,6 +140,7 @@ function analyze(schem){
     info.tiles = list;
     info.minX = minX; info.minY = minY; info.maxX = maxX; info.maxY = maxY;
     info.blocks = list.length;
+    if(info.bad.length > 0){ info.why = "locked"; return info; }
     if(!hasHull){ info.why = "nohull"; return info; }
     if(maxX - minX + 1 > BUILDER_MAX_SCHEM || maxY - minY + 1 > BUILDER_MAX_SCHEM){ info.why = "toolarge"; return info; }
     var seen = {}, stack = [0], reached = 0;
@@ -332,10 +357,12 @@ function setSchematic(st, schem, text){
     st.text = null;
     st.info = null;
     st.why = null;
+    st.bad = "";
     if(schem == null) return true;
     var info = analyze(schem);
     if(!info.ok){
         st.why = info.why;
+        st.bad = badNames(info);
         return false;
     }
     st.schem = schem;
@@ -359,7 +386,10 @@ function setFromText(b, text){
         setSchematic(st, null, null);
         return;
     }
-    if(!setSchematic(st, schem, text)) say(st.why == "toolarge" ? "mb.builder.toolarge" : "mb.builder.notship", BUILDER_MAX_SCHEM);
+    if(!setSchematic(st, schem, text)){
+        if(st.why == "locked") say("mb.builder.locked", st.bad);
+        else say(st.why == "toolarge" ? "mb.builder.toolarge" : "mb.builder.notship", BUILDER_MAX_SCHEM);
+    }
 }
 
 function liquidNeeds(st){
@@ -477,7 +507,7 @@ function spawnShip(b, st){
     var hull = pickHull(made);
     if(hull == null) return null;
     st.inserted = preloadShip(info, made, hull);
-    var hc = centerOf(hull);
+    var hc = F.cellsMean(made) || centerOf(hull);
     m.ref = [hc[0], hc[1]];
     m.parts = made;
     m.hull = hull;
@@ -666,6 +696,16 @@ shipBuilder.buildType = prov(() => extend(Building, {
             st.speed = Mathf.lerpDelta(st.speed, 0, 0.05);
         }
         if(ready && st.progress >= st.total){
+            // The plan was checked when it was chosen; the rules may have changed since (a ban, another sector).
+            var bad = unusableOf(st.info.tiles);
+            if(bad.length > 0){
+                st.progress = 0;
+                if(!Vars.net.client()){
+                    say("mb.builder.locked", badNames({bad: bad}));
+                    this.configure(null);
+                }
+                return;
+            }
             if(finishPrint(this, st)) st.progress = 0;
             else st.progress = st.total;
         }
@@ -1110,6 +1150,7 @@ function whyText(info){
         case "toolarge": return bundle("mb.builder.why.toolarge", "" + info.w, "" + info.h, "" + BUILDER_MAX_SCHEM);
         case "loose": return bundle("mb.builder.why.loose");
         case "builder": return bundle("mb.builder.why.builder");
+        case "locked": return bundle("mb.builder.why.locked", badNames(info));
         case "error": return bundle("mb.builder.why.error", "" + info.err);
         default: return bundle("mb.builder.why.empty");
     }

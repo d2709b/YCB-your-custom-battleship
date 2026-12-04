@@ -682,7 +682,7 @@ function updateLayerDrag(blocked){
     if(S.layerDrag == null) return;
     var d = S.layerDrag;
     var touch = d.touch === true;
-    if((!S.buildMode && d.free !== true) || (blocked && !touch) || Vars.state.isPaused()){ S.layerDrag = null; return; }
+    if((!S.buildMode && d.free !== true) || (blocked && !touch)){ S.layerDrag = null; return; }
     var held = touch ? (!d.up && Core.input.isTouched()) : Core.input.keyDown(KeyCode.y);
     if(touch){
         var fx = d.fx, fy = d.fy;
