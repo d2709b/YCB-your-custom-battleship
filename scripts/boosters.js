@@ -47,10 +47,30 @@ function nextFuel(b){
 
 function boostMultFor(blk, liquid){
     if(liquid == null) return 1;
-    var water = liquid.id == Liquids.water.id, cryo = liquid.id == Liquids.cryofluid.id;
-    if(blk === F.energyBooster) return water ? ENERGY_WATER_MULT : (cryo ? ENERGY_CRYO_MULT : 1);
-    if(blk === F.fuelBooster) return water ? FUEL_WATER_MULT : (cryo ? FUEL_CRYO_MULT : 1);
+    var c = F.cool.liquid;
+    var water = liquid.id == Liquids.water.id, cool = c != null && liquid.id == c.id;
+    if(blk === F.energyBooster) return cool ? ENERGY_CRYO_MULT : (water ? ENERGY_WATER_MULT : 1);
+    if(blk === F.fuelBooster) return cool ? FUEL_CRYO_MULT : (water ? FUEL_WATER_MULT : 1);
     return 1;
+}
+
+// On a planet with no liquid the coolant is an item: one item lasts as long as one unit of fuel.
+var COOL_ITEM_CAPACITY = 10;
+
+function coolItemMult(blk){
+    return blk === F.fuelBooster ? FUEL_CRYO_MULT : (blk === F.energyBooster ? ENERGY_CRYO_MULT : 1);
+}
+
+function acceptsCoolItem(b, item){
+    var c = F.cool.item;
+    return c != null && item.id == c.id && b.items != null && b.items.get(item) < COOL_ITEM_CAPACITY;
+}
+
+function hasCoolItem(b){
+    var c = F.cool.item;
+    if(c == null || b.items == null) return false;
+    var s = S.bstates[b.id];
+    return (s !== undefined && s.coolBurn > 0) || b.items.get(c) > 0;
 }
 
 function liquidUse(blk){
@@ -71,6 +91,7 @@ function boostLiquidOf(b){
 }
 
 function liquidMult(b){
+    if(hasCoolItem(b)) return coolItemMult(b.block);
     var liq = boostLiquidOf(b);
     if(liq == null) return 1;
     var full = boostMultFor(b.block, liq);
@@ -80,6 +101,15 @@ function liquidMult(b){
 }
 
 function stepLiquid(b, s, delta){
+    if(hasCoolItem(b)){
+        if(!(s.coolBurn > 0)){
+            b.items.remove(F.cool.item, 1);
+            s.coolBurn = FUEL_BURN_TICKS;
+        }
+        s.coolBurn -= delta;
+        s.liqFrac = 1;
+        return;
+    }
     var liq = boostLiquidOf(b);
     if(liq == null){
         s.liqFrac = 1;
@@ -99,10 +129,17 @@ function boosterConsumption(b, table){
             FUELS.forEach(f => fuels.add(new ReqImage(f.item.uiIcon, boolp(() => b.items.get(f.item) > 0))));
             table.add(fuels).size(32).padRight(14);
         }
-        [Liquids.water, Liquids.cryofluid].forEach(liq => {
+        var liqs = [Liquids.water];
+        if(F.cool.liquid != null && F.cool.liquid.id != Liquids.water.id) liqs.push(F.cool.liquid);
+        liqs.forEach(liq => {
             table.add(new ReqImage(liq.uiIcon, boolp(() => b.liquids != null && b.liquids.get(liq) > 0.01))).size(32);
             table.add("x" + fmtNum(boostMultFor(b.block, liq))).color(Color.lightGray).padLeft(3).padRight(10);
         });
+        var item = F.cool.item;
+        if(item != null){
+            table.add(new ReqImage(item.uiIcon, boolp(() => hasCoolItem(b)))).size(32);
+            table.add("x" + fmtNum(coolItemMult(b.block))).color(Color.lightGray).padLeft(3).padRight(10);
+        }
         table.row();
         table.label(prov(() => bundle("mb.booster.thrust", fmtNum(boosterThrust(b))))).color(Color.lightGray).colspan(5).left().padTop(2);
     }catch(e){
@@ -397,6 +434,11 @@ F.bstate = bstate;
 F.FUELS = FUELS;
 F.fuelMult = fuelMult;
 F.acceptsBoostLiquid = acceptsBoostLiquid;
+F.acceptsCoolItem = acceptsCoolItem;
+F.COOL_ITEM_CAPACITY = COOL_ITEM_CAPACITY;
+F.boostMultFor = boostMultFor;
+F.liquidMult = liquidMult;
+F.stepLiquid = stepLiquid;
 F.boosterConsumption = boosterConsumption;
 F.drawBooster = drawBooster;
 F.powerMaskOf = powerMaskOf;

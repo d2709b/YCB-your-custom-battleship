@@ -26,6 +26,7 @@ Files:
 
 - config.js: tunable numbers (MAX_EXTENT, POCKET_MARGIN, the AIR and DUST constants, DEBRIS_FALL_SPEEDUP).
 - geometry.js: block cells, connected groups (components), splitGroups.
+- coolant.js: the liquid (or item) that replaces cryofluid on a planet (pickCoolant).
 - boosters.js, blocks.js: engines and thrust (flightSpeed, engineWorking, engineLevel); block definitions and the body unit.
 - machines.js: registry, createMachine, body units.
 - pocket.js: makePocket, withPocket, pose conversion, partsChanged, setPartsReal.

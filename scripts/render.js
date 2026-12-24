@@ -86,20 +86,127 @@ function landedMembers(m){
     return m.memList;
 }
 
+// Inside a Draw.draw callback the batch draws at once in the order of the calls: the layers (Draw.z) of the blocks do not work, and Draw.blend()
+// is applied only when the vertex buffer is flushed, so a block with additive blending (heat and glow of turrets, hit flash of walls) makes
+// the sprites drawn before it additive too: white turrets and walls. The blocks of a ship are therefore drawn on a private sorted batch,
+// which is flushed at the end of the pass: the layers and the blending work as in the world. The transform of the ship is set on that batch.
+var shipBatch;
+function getShipBatch(){
+    if(shipBatch === undefined){
+        shipBatch = null;
+        try{
+            shipBatch = new Packages.arc.graphics.g2d.SpriteBatch(2048);
+        }catch(e){
+            logErr("ship batch", e);
+        }
+    }
+    return shipBatch;
+}
+
+// Runs draw() on the private batch with the transform mat; false (draw() was not called) when the batch cannot be used.
+function onShipBatch(mat, draw){
+    var sb = getShipBatch();
+    if(sb == null) return false;
+    var main = Core.batch, swapped = false;
+    try{
+        Draw.flush();
+        var proj = new Mat().set(Draw.proj());
+        Core.batch = sb;
+        if(Core.batch !== sb){
+            Core.batch = main;
+            shipBatch = null;
+            logErr("ship batch", "Core.batch cannot be replaced");
+            return false;
+        }
+        swapped = true;
+        Draw.proj(proj);
+        Draw.sort(true);
+        Draw.reset();
+        Draw.trans(mat);
+        Draw.z(Layer.block);
+        draw();
+        Draw.flush();
+    }finally{
+        if(swapped){
+            try{
+                Draw.flush();
+            }catch(e){
+                logErr("ship batch flush", e);
+            }
+            Core.batch = main;
+        }
+    }
+    return true;
+}
+
+// Fallback when the private batch is not available: the ship is drawn at once, and the additive blending is made equal to the normal one
+// meanwhile, so that the sprites do not come out white.
+var blendFields;
+function additiveToNormal(){
+    try{
+        var BL = Packages.arc.graphics.Blending;
+        if(blendFields === undefined){
+            blendFields = null;
+            var cls = Packages.java.lang.Class.forName("arc.graphics.Blending");
+            var names = ["src", "dst", "srcAlpha", "dstAlpha"], list = [];
+            for(var i = 0; i < names.length; i++){
+                var f = cls.getDeclaredField(names[i]);
+                f.setAccessible(true);
+                list.push(f);
+            }
+            blendFields = list;
+        }
+        if(blendFields == null) return null;
+        var add = BL.additive, norm = BL.normal, saved = [];
+        for(var j = 0; j < 4; j++) saved.push(blendFields[j].getInt(add));
+        try{
+            for(var k = 0; k < 4; k++) blendFields[k].setInt(add, blendFields[k].getInt(norm));
+        }catch(e){
+            additiveBack(saved);
+            throw e;
+        }
+        return saved;
+    }catch(e){
+        blendFields = null;
+        logErr("additive blending", e);
+        return null;
+    }
+}
+
+function additiveBack(saved){
+    if(saved == null || blendFields == null) return;
+    try{
+        for(var i = 0; i < 4; i++) blendFields[i].setInt(Packages.arc.graphics.Blending.additive, saved[i]);
+    }catch(e){
+        logErr("additive blending restore", e);
+    }
+}
+
 function drawLanded(m){
     var list = landedMembers(m);
     var cam = Core.camera;
     Draw.draw(BODY_Z, () => {
         try{
             var heads = [];
-            for(var i = 0; i < list.length; i++){
-                var b = list[i];
-                if(b.tile == null || b.tile.build !== b || isConstructing(b)) continue;
-                var reach = b.block.size * TS + 16;
-                if(Math.abs(b.x - cam.position.x) > cam.width / 2 + reach || Math.abs(b.y - cam.position.y) > cam.height / 2 + reach) continue;
-                if(isTurret(b)) heads.push(b); else drawPartSafe(b);
+            var drawAll = () => {
+                for(var i = 0; i < list.length; i++){
+                    var b = list[i];
+                    if(b.tile == null || b.tile.build !== b || isConstructing(b)) continue;
+                    var reach = b.block.size * TS + 16;
+                    if(Math.abs(b.x - cam.position.x) > cam.width / 2 + reach || Math.abs(b.y - cam.position.y) > cam.height / 2 + reach) continue;
+                    if(isTurret(b)) heads.push(b); else drawPartSafe(b);
+                }
+                heads.forEach(t => drawPartSafe(t));
+            };
+            if(!onShipBatch(new Mat(), drawAll)){
+                var saved = additiveToNormal();
+                try{
+                    drawAll();
+                    Draw.flush();
+                }finally{
+                    additiveBack(saved);
+                }
             }
-            heads.forEach(t => drawPartSafe(t));
         }catch(e){
             logErr("drawLanded", e);
         }finally{
@@ -275,30 +382,40 @@ function drawFlying(m){
                 mat.setToTranslation(m.x, m.y);
                 mat.rotate(m.ang);
                 mat.translate(-m.ref[0] * TS, -m.ref[1] * TS);
-                Draw.trans(mat);
-                var dl = m.drawList, df = m.drawFlag, dz = m.drawLayer, z0 = Draw.z();
-                for(var di = 0; di < dl.length; di++){
-                    var pb = dl[di], fl = df[di];
+                var drawAll = () => {
+                    var dl = m.drawList, df = m.drawFlag, dz = m.drawLayer, z0 = Draw.z();
+                    for(var di = 0; di < dl.length; di++){
+                        var pb = dl[di], fl = df[di];
+                        try{
+                            if((fl & 1) != 0){ Draw.z(dz[di]); pb.drawCached(); }
+                            if((fl & 2) != 0){ Draw.z(z0); drawBlock(pb, (fl & 4) != 0); }
+                            if(pb.damaged()){ Draw.z(Layer.blockCracks); pb.drawCracks(); }
+                            Draw.z(z0);
+                        }catch(e){
+                            logErr("drawPart " + pb.block.name, e);
+                            Draw.color();
+                        }
+                    }
+                    var heads = m.turrets;
+                    heads.forEach(t => {
+                        var r = t.rotation;
+                        t.rotation = r - m.ang;
+                        if(t.recoilOffset) t.recoilOffset.rotate(-m.ang);
+                        drawPartSafe(t);
+                        if(t.recoilOffset) t.recoilOffset.rotate(m.ang);
+                        t.rotation = r;
+                    });
+                };
+                if(!onShipBatch(mat, drawAll)){
+                    var saved = additiveToNormal();
                     try{
-                        if((fl & 1) != 0){ Draw.z(dz[di]); pb.drawCached(); }
-                        if((fl & 2) != 0){ Draw.z(z0); drawBlock(pb, (fl & 4) != 0); }
-                        if(pb.damaged()){ Draw.z(Layer.blockCracks); pb.drawCracks(); }
-                        Draw.z(z0);
-                    }catch(e){
-                        logErr("drawPart " + pb.block.name, e);
-                        Draw.color();
+                        Draw.trans(mat);
+                        drawAll();
+                        Draw.flush();
+                    }finally{
+                        additiveBack(saved);
                     }
                 }
-                var heads = m.turrets;
-                heads.forEach(t => {
-                    var r = t.rotation;
-                    t.rotation = r - m.ang;
-                    if(t.recoilOffset) t.recoilOffset.rotate(-m.ang);
-                    drawPartSafe(t);
-                    if(t.recoilOffset) t.recoilOffset.rotate(m.ang);
-                    t.rotation = r;
-                });
-                Draw.flush();
                 setPartsReal(m);
             }, false);
         }catch(e){

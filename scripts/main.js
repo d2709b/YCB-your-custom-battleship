@@ -1,5 +1,5 @@
 // Loads every script in dependency order. Files share functions through hub (F) and state (S).
-var COMMON = ["hub", "config", "util", "state", "geometry", "boosters", "blocks", "ship-control", "machines", "pocket", "landing", "air",
+var COMMON = ["hub", "config", "util", "state", "geometry", "coolant", "boosters", "blocks", "ship-control", "machines", "pocket", "landing", "air",
     "combat", "impact", "projectors", "commands", "mobile", "control", "payloads", "flight", "physics", "magnets", "editor", "free-place", "ship-panel", "persistence", "net", "ship-builder", "loop", "debug"];
 var CLIENT = ["render", "hud", "guide"];
 

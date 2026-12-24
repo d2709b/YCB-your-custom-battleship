@@ -51,10 +51,19 @@ var energyBooster = defBooster("energy-booster", 2, 640,
         acceptLiquid(source, liquid){
             return acceptsBoostLiquid(this, liquid);
         },
+        acceptItem(source, item){
+            return F.acceptsCoolItem(this, item);
+        },
+        getMaximumAccepted(item){
+            return F.COOL_ITEM_CAPACITY;
+        },
         displayConsumption(table){
             boosterConsumption(this, table);
         }
     }));
+energyBooster.hasItems = true;
+energyBooster.itemCapacity = F.COOL_ITEM_CAPACITY;
+energyBooster.unloadable = false;
 energyBooster.hasPower = true;
 try{
     energyBooster.consumePowerDynamic(new Packages.arc.func.Floatf({get: function(b){ return F.energyBoosterPower(b); }}));
@@ -70,6 +79,7 @@ var fuelBooster = defBooster("fuel-booster", 3, 1440,
     () => extend(Building, {
         draw(){ drawBooster(this); },
         acceptItem(source, item){
+            if(F.acceptsCoolItem(this, item)) return true;
             return fuelMult(item) > 0 && this.items.get(item) < FUEL_ITEM_CAPACITY;
         },
         getMaximumAccepted(item){
@@ -413,8 +423,12 @@ function applyPlanet(planet){
         setRecipe(blk, reqs, def.buildTicks);
     });
     try{ rebuildFuels(planet, classic); }catch(e){ logErr("fuels", e); }
+    var coolBefore = F.coolantName();
+    try{ F.pickCoolant(planet, items, FUELS); }catch(e){ logErr("coolant", e); }
+    if(F.showCoolant !== undefined) F.showCoolant();
     var changed = recipePlanet != planet;
     recipePlanet = planet;
+    if(changed || coolBefore != F.coolantName()) Log.info("[mb] coolant on " + planet.name + ": " + F.coolantName());
     if(changed && !classic){
         Log.info("[mb] planet " + planet.name + ": resources " + items.map(it => it.name).join(", "));
         PLANET_RECIPES.forEach(def => Log.info("[mb]   " + def.block().name + ": " + stacksText(def.block().requirements)));

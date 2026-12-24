@@ -567,9 +567,23 @@ function applyShipMods(o){
     });
 }
 
+// The server removes the body unit of a ship without a message to the clients, so the copy of it on a client is removed here.
+function dropClientBody(id){
+    if(id === undefined || id === null || id < 0) return;
+    try{
+        var u = Groups.unit.getByID(id);
+        if(u == null || u.type != F.driverType) return;
+        if(Vars.player != null && Vars.player.unit() === u) Vars.player.clearUnit();
+        u.remove();
+    }catch(e){
+        logErr("drop client body", e);
+    }
+}
+
 function applyFull(o){
     var idx = indexOfId(o.i);
     var old = idx >= 0 ? S.machines[idx] : null;
+    var oldBody = old != null ? old.bodyId : -1;
     var m;
     if(o.k == "f"){
         if(old != null && old.mode == "land") removeLanded(old);
@@ -584,6 +598,7 @@ function applyFull(o){
         fillLanded(m, o);
     }
     if(idx >= 0) S.machines[idx] = m; else S.machines.push(m);
+    if(oldBody >= 0 && oldBody !== m.bodyId) dropClientBody(oldBody);
     if(S.poss != null && S.poss.m.id === m.id) S.poss.m = m;
     reindexAll();
     if(m.mode == "fly"){
@@ -600,6 +615,7 @@ function applyRemove(id){
     if(i < 0) return;
     var m = S.machines[i];
     S.machines.splice(i, 1);
+    dropClientBody(m.bodyId);
     if(S.poss != null && S.poss.m === m) S.poss = null;
     reindexAll();
 }

@@ -241,6 +241,8 @@ function costOf(info, st){
         for(var i = 0; i < reqs.length; i++) pairs.push([reqs[i].item, Math.round(mult * reqs[i].amount) * c.n]);
     });
     pairs.push([extraItem(currentPlanet()), BUILDER_PHASE_COST]);
+    // No liquid on this planet: the coolant of the whole print is paid in items in advance.
+    if(F.cool.item != null) pairs.push([F.cool.item, coolItemsFor(info)]);
     if(st != null){
         var fly = launchCost(st);
         if(fly > 0) pairs.push([speedItem(currentPlanet()), fly]);
@@ -262,6 +264,36 @@ function timeOf(info){
     var t = 0;
     info.counts.forEach(c => { t += buildTicksOf(c.block) * c.n; });
     return t * Vars.state.rules.buildCostMultiplier * BUILDER_PRINT_TIME_MULT;
+}
+
+function coolItemsFor(info){
+    return Math.max(1, Math.ceil(BUILDER_CRYO_PER_SEC * timeOf(info) / 60 / F.FUEL_LIQUID_PER_ITEM));
+}
+
+// Takes the coolant for delta ticks of printing; returns the part of it that there was (0 - no printing).
+function takeCoolant(b, delta){
+    var liq = F.cool.liquid;
+    if(liq == null) return 1;
+    var need = BUILDER_CRYO_PER_SEC / 60 * delta;
+    if(b.liquids == null) return 0;
+    var take = Math.min(need, b.liquids.get(liq));
+    if(!(take > 0.0001)) return 0;
+    b.liquids.remove(liq, take);
+    return take / need;
+}
+
+// The liquid bar, the block statistics: they follow the coolant of the current planet.
+function showCoolant(){
+    try{
+        var st = shipBuilder.stats;
+        if(st == null) return;
+        var meta = Packages.mindustry.world.meta;
+        st.remove(meta.Stat.input);
+        if(F.cool.liquid != null) st.add(meta.Stat.input, meta.StatValues.liquid(F.cool.liquid, BUILDER_CRYO_PER_SEC, true));
+        else if(F.cool.item != null) st.add(meta.Stat.input, meta.StatValues.items(false, ItemStack.with(F.cool.item, 1)));
+    }catch(e){
+        logErr("coolant stats", e);
+    }
 }
 
 function fmtTime(ticks){
@@ -576,6 +608,11 @@ function finishPrint(b, st){
 }
 
 var shipBuilder = extend(Block, "ship-builder", {
+    // The game's own liquid bar repeats the coolant bar.
+    setBars(){
+        this.super$setBars();
+        this.removeBar("liquid");
+    },
     canPlaceOn(tile, team, rotation){
         return true;
     },
@@ -621,12 +658,16 @@ shipBuilder.hasPower = true;
 shipBuilder.consumePower(BUILDER_POWER_PER_SEC / 60);
 shipBuilder.hasLiquids = true;
 shipBuilder.liquidCapacity = BUILDER_LIQUID_CAPACITY;
-shipBuilder.consumeLiquid(Liquids.cryofluid, BUILDER_CRYO_PER_SEC / 60);
 if(typeof shipBuilder.buildTime === "number") shipBuilder.buildTime = BUILDER_BUILD_SECONDS * 60;
 else if(typeof shipBuilder.buildCost === "number") shipBuilder.buildCost = BUILDER_BUILD_SECONDS * 60;
 
 try{
     shipBuilder.addBar("mb-print", func(b => new Bar(prov(() => bundle("mb.builder.bar")), prov(() => Pal.accent), floatp(() => fraction(b)))));
+    shipBuilder.addBar("mb-coolant", func(b => new Bar(
+        prov(() => F.cool.liquid != null ? F.cool.liquid.localizedName : (F.cool.item != null ? F.cool.item.localizedName : "")),
+        prov(() => F.cool.liquid != null ? F.cool.liquid.barColor != null ? F.cool.liquid.barColor : F.cool.liquid.color : (F.cool.item != null ? F.cool.item.color : Pal.gray)),
+        floatp(() => F.cool.liquid != null ? (b.liquids == null ? 0 : b.liquids.get(F.cool.liquid) / b.block.liquidCapacity)
+            : (F.cool.item != null && b.items != null && b.items.get(F.cool.item) > 0 ? 1 : 0)))));
 }catch(e){
     logErr("builder bar", e);
 }
@@ -686,8 +727,9 @@ shipBuilder.buildType = prov(() => extend(Building, {
         }
         refreshPlan(st);
         var ready = hasAllItems(this, st);
-        if(this.efficiency > 0 && ready){
-            var d = this.edelta();
+        var d = this.efficiency > 0 && ready ? this.edelta() : 0;
+        if(d > 0 && st.progress < st.total) d *= takeCoolant(this, d);
+        if(d > 0){
             st.progress += d;
             st.time += d;
             st.speed = Mathf.lerpDelta(st.speed, 1, 0.05);
@@ -726,14 +768,22 @@ shipBuilder.buildType = prov(() => extend(Building, {
             t.update(run(() => {
                 var st = stOf(b);
                 refreshPlan(st);
-                var key = st.planKey + ":" + (st.info == null ? 0 : 1) + ":" + st.rev;
+                var key = st.planKey + ":" + (st.info == null ? 0 : 1) + ":" + st.rev + ":" + F.coolantName();
                 if(shown.key === key) return;
                 shown.key = key;
                 t.clearChildren();
                 t.left();
                 var rows = [];
                 st.reqs.forEach(r => rows.push({icon: r.item.uiIcon, have: () => b.items.get(r.item), need: r.amount}));
+
                 liquidNeeds(st).forEach(l => rows.push({icon: l.liquid.uiIcon, have: () => Math.floor(b.liquids.get(l.liquid)), need: Math.ceil(l.amount)}));
+                // The coolant: crossed out while there is none, with the amount used per second.
+                var cl = F.cool.liquid;
+                if(cl != null){
+                    t.add(new ReqImage(cl.uiIcon, boolp(() => b.liquids != null && b.liquids.get(cl) > 0.01))).size(24).left();
+                    t.add(BUILDER_CRYO_PER_SEC + Packages.mindustry.world.meta.StatUnit.perSecond.localized()).color(Color.lightGray).padLeft(3).left().colspan(5);
+                    t.row();
+                }
                 rows.forEach((r, i) => {
                     if(i > 0 && i % 3 == 0) t.row();
                     t.image(new Packages.arc.scene.style.TextureRegionDrawable(r.icon)).size(24).left();
@@ -807,6 +857,10 @@ function builderInfoText(b){
     if(st.info == null) return bundle("mb.builder.nothing");
     return bundle("mb.builder.status", st.info.name, "" + Math.floor(fraction(b) * 100), fmtTime(st.total));
 }
+
+F.showCoolant = showCoolant;
+F.builderCoolant = takeCoolant;
+F.coolItemsFor = coolItemsFor;
 
 PLANET_RECIPES.push({name: "builder", block: () => shipBuilder, width: 3, amounts: [BUILDER_COST_GRAPHITE, BUILDER_COST_PLASTANIUM, BUILDER_COST_SURGE],
     classic: null, make: builderRecipe, buildTicks: BUILDER_BUILD_SECONDS * 60});
